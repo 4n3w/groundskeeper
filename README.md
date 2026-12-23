@@ -18,6 +18,32 @@ one at a time, inside a maintenance window you choose. On each node it:
 If anything fails, it stops: the node stays cordoned, and the run is marked failed with an event and a metric your
 alerts can pick up. A week with nothing pending changes nothing.
 
+## Use cases
+
+Three things it does today, with the agent alone:
+
+1. **See what every node has pending, in one place.** `kubectl get nodeupdatestatuses` lists each node's pending and
+   security updates, and whether it needs a reboot; the same numbers are Prometheus metrics, for a Grafana panel.
+2. **Hear when security updates sit too long.** An alert on the metrics, such as:
+   ```yaml
+   - alert: SecurityUpdatesWaiting
+     expr: groundskeeper_security_updates_pending > 0
+     for: 3d
+     annotations:
+       summary: "{{ $labels.node }} has had {{ $value }} security updates pending for 3 days"
+   - alert: GroundskeeperCheckFailing
+     expr: groundskeeper_last_check_success == 0 or time() - groundskeeper_last_check_timestamp_seconds > 3600
+     for: 1h
+   ```
+3. **Know which nodes need a reboot, and why**, Fedora's included: it writes no flag, so the agent compares the kernel
+   installed last with the one running.
+
+And one it's being built for (milestones 2 to 5): **patch Tuesday, unattended.** Each week, inside a window you set,
+upgrade only the nodes with something pending, one at a time, each only while the cluster's alerts are clear.
+
+It isn't meant to be more than that: no fleets, no image-based systems, no Kubernetes upgrades. The table at the end
+says what to use for those.
+
 ## The agent, read-only
 
 One pod per node (`deploy/agent.yaml`) reports what the node has pending, from its package manager's cache, as a
