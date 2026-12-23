@@ -81,6 +81,10 @@ spec:
               drop: [ALL]
               add: [SYS_CHROOT]
             seccompProfile: {type: RuntimeDefault}
+            # On SELinux hosts (Fedora), container_t may not read the host's files: the package manager's cache when
+            # it's labelled var_t, /etc/pki's cert_t. spc_t lifts SELinux's confinement only; the read-only mounts, the
+            # one capability and seccomp still apply. Ignored where SELinux is off.
+            seLinuxOptions: {type: spc_t}
           # apt-get -s and dnf5 run in this container's memory, for a few seconds every interval. Measured (2026-12-23,
           # test/rehearsal): apt needs 48-96 MiB, dnf5 96-192 MiB with Fedora's metadata; the agent idles at ~15 MiB.
           resources:

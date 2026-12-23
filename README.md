@@ -54,6 +54,8 @@ What each use case needs that Groundskeeper doesn't include.
   fetches, so without one its counts go stale; `cacheUpdatedAt` shows how stale.
 - **Room for a privileged-ish pod:** a hostPath of `/`, root, and `CAP_SYS_CHROOT`. Where Pod Security is enforced,
   label its namespace `pod-security.kubernetes.io/enforce: privileged`.
+- **On SELinux hosts** (Fedora, enforcing), the SELinux type `spc_t`, as `deploy/agent.yaml` sets. Confined as a
+  container, dnf can't read host files with some labels, and the agent reports "no cache for repository".
 - **Kubernetes 1.32 or later** for `deploy/agent-own-node-policy.yaml` (the node name in a pod's token). The agent itself
   runs on older versions.
 
