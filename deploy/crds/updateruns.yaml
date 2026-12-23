@@ -1,0 +1,85 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: updateruns.groundskeeper.4n3w.github.io
+spec:
+  group: groundskeeper.4n3w.github.io
+  names:
+    kind: UpdateRun
+    listKind: UpdateRunList
+    plural: updateruns
+    singular: updaterun
+    shortNames: [urun]
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Policy, type: string, jsonPath: .spec.policy}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Dry Run, type: boolean, jsonPath: .spec.dryRun}
+        - {name: Up To Date, type: integer, jsonPath: .status.upToDate}
+        - {name: Started, type: date, jsonPath: .status.startedAt}
+        - {name: Message, type: string, jsonPath: .status.message, priority: 1}
+      schema:
+        openAPIV3Schema:
+          description: >-
+            One window's run of an UpdatePolicy, made and written by the controller. Set spec.resume to restart a Failed
+            run at the node that failed.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              required: [policy]
+              properties:
+                policy: {type: string}
+                dryRun: {type: boolean}
+                resume: {type: boolean}
+            status:
+              type: object
+              properties:
+                phase: {type: string, enum: [Running, Succeeded, Failed, Incomplete, NothingToDo]}
+                message: {type: string}
+                startedAt: {type: string, format: date-time}
+                finishedAt: {type: string, format: date-time}
+                windowEnd: {type: string, format: date-time}
+                upToDate: {type: integer}
+                nodes:
+                  type: array
+                  items:
+                    type: object
+                    required: [name, phase]
+                    properties:
+                      name: {type: string}
+                      group: {type: string}
+                      phase: {type: string}
+                      message: {type: string}
+                      packages: {type: integer}
+                      security: {type: integer}
+                      held: {type: array, items: {type: string}}
+                      kernel:
+                        type: object
+                        properties:
+                          package: {type: string}
+                          from: {type: string}
+                          to: {type: string}
+                      reboot: {type: string}
+                      startedAt: {type: string, format: date-time}
+                      finishedAt: {type: string, format: date-time}
+                      phaseSince: {type: string, format: date-time}
+                      settleSince: {type: string, format: date-time}
+                      steps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            at: {type: string, format: date-time}
+                            step: {type: string}
+                            message: {type: string}
