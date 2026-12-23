@@ -62,8 +62,11 @@ Two parts, both in one image:
 
 - **The agent**, a DaemonSet on every node it manages. Privileged, with the host's root filesystem mounted, so it can
   run the package manager in the host's root (`chroot`). It:
-  - checks for updates on a schedule (`apt-get update` and a simulated upgrade, or `dnf check-update`), and whether a
-    reboot is required;
+  - checks for updates every 15 minutes, from the package manager's cache only (a simulated `apt-get dist-upgrade`,
+    or `dnf -C list --upgrades`), and whether a reboot is required. It never fetches: the node's own timers
+    (`apt-daily`, `dnf-makecache`) keep the cache fresh, and the status says how fresh. For the read-only agent the
+    host's root is mounted read-only, with a small scratch `/tmp` of the agent's own over it (apt writes a temporary
+    file there to check signatures);
   - reports that in a `NodeUpdateStatus` per node, and as Prometheus metrics;
   - does the work on its own node when the controller asks: hooks, the upgrade, the reboot, the checks after it.
 - **The controller**, a Deployment with one replica. It reads the policy, opens the window, picks the nodes, checks the
@@ -240,6 +243,7 @@ Kind and k3d clusters can't reboot a node, so:
 ## Milestones
 
 1. **The agent, read-only:** `NodeUpdateStatus` and metrics. Useful on its own: pending updates per node, in Prometheus.
+   Built 2026-12-23 (README → The agent, read-only).
 2. **The controller, dry run:** windows, order, gates, kured's lock, an `UpdateRun` that does everything but drain,
    upgrade and reboot.
 3. **Real runs, worker nodes, apt.**
@@ -251,8 +255,8 @@ Kind and k3d clusters can't reboot a node, so:
 
 - **Language:** Go with controller-runtime is the norm for controllers and keeps the image small. Its webhook support
   stays off.
-- **The agent's update check:** run it daily on its own, or only before a window? Daily makes the pending metrics
-  useful, at the cost of an `apt-get update` a day per node.
+- ~~**The agent's update check**~~ Settled in milestone 1: it reads the cache every 15 minutes and never fetches; the
+  node's own timers refresh the cache. Before a run, the controller may ask for a fresh fetch.
 - **Pending updates only from the agent, or also from node-exporter's existing `apt_package_pending_info`?** The agent
   is the only source that also covers dnf in one shape, so probably the agent only.
 - **Should a failed run block future windows** by default? Safer, but a node with one broken package would then hold

@@ -1,0 +1,32 @@
+# Optional, and recommended: each agent may write only its own node's NodeUpdateStatus. RBAC can't say that, so a
+# ValidatingAdmissionPolicy does, from the node name Kubernetes puts in a pod's service account token
+# (authentication.kubernetes.io/node-name, Kubernetes 1.32 and later). Without it, a compromised agent could report
+# another node as up to date.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: groundskeeper-agent-own-node
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [groundskeeper.4n3w.github.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [nodeupdatestatuses, nodeupdatestatuses/status]
+  matchConditions:
+    - name: from-the-agent
+      expression: request.userInfo.username == "system:serviceaccount:groundskeeper:groundskeeper-agent"
+  validations:
+    - expression: >-
+        'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+        object.metadata.name == request.userInfo.extra['authentication.kubernetes.io/node-name'][0]
+      message: the agent may write only its own node's NodeUpdateStatus
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: groundskeeper-agent-own-node
+spec:
+  policyName: groundskeeper-agent-own-node
+  validationActions: [Deny]
