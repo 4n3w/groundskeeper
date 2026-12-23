@@ -87,6 +87,8 @@ EOF
 done
 k patch nus "$srv" --subresource=status --type=merge -p "{\"status\":{\"packageManager\":\"apt\",\"checkedAt\":\"$now\",\"pending\":2,\"securityPending\":1,\"rebootRequired\":false,\"packages\":[{\"name\":\"linux-image-arm64\",\"from\":\"6.12.1\",\"to\":\"6.12.2\"},{\"name\":\"libssl3\",\"from\":\"3.5.1\",\"to\":\"3.5.2\",\"security\":true}]}}" >/dev/null
 k patch nus "$agt" --subresource=status --type=merge -p "{\"status\":{\"packageManager\":\"apt\",\"checkedAt\":\"$now\",\"pending\":1,\"securityPending\":0,\"rebootRequired\":false,\"packages\":[{\"name\":\"curl\",\"from\":\"8.14.1\",\"to\":\"8.14.2\"}]}}" >/dev/null
+# On the control plane, so its drain preview has a pod we know of wherever else the scheduler puts things.
+k -n groundskeeper patch deploy groundskeeper-controller --type=merge -p "{\"spec\":{\"template\":{\"spec\":{\"nodeSelector\":{\"kubernetes.io/hostname\":\"$srv\"}}}}}" >/dev/null
 until_ 120 "the controller ready" k -n groundskeeper rollout status deploy/groundskeeper-controller --timeout=5s
 # Something on the worker for the drain preview: a Deployment its PodDisruptionBudget won't let go, with emptyDir
 # data, and a pod with no controller. They run k3s's own pause image.
@@ -186,11 +188,11 @@ has "hook etcd-snapshot: would run: k3s etcd-snapshot save" sh -c "kubectl --kub
   && pass "the control plane's hook, and only there" || fail "no hook on the control plane"
 node_field "$agt" '.steps[].step' | grep -q etcd && fail "the hook on the worker"
 drain=$(node_field "$agt" '.steps[] | select(.step == "drain") | .message')
-for want in "2 pods to evict" "default/bare has no controller" "PodDisruptionBudget web allows no disruption now" "has emptyDir data"; do
+for want in "default/bare, default/web-" "default/bare has no controller" "PodDisruptionBudget web allows no disruption now" "has emptyDir data"; do
   grep -q "$want" <<<"$drain" || fail "the drain preview lacks \"$want\": $drain"
 done
-pass "the drain preview: two pods, and what would hold it up"
-node_field "$srv" '.steps[] | select(.step == "drain") | .message' | grep -q "kube-system/coredns-" \
+pass "the drain preview: the worker's two pods, and what would hold it up"
+node_field "$srv" '.steps[] | select(.step == "drain") | .message' | grep -q "groundskeeper/groundskeeper-controller-" \
   && pass "and the control plane's, previewed when it started straight after the worker" || fail "the control plane's drain preview: $(node_field "$srv" '.steps[] | select(.step == "drain") | .message')"
 has "the kernel linux-image-arm64 6.12.1 → 6.12.2" node_field "$srv" '.steps[].message' && pass "the kernel, and a reboot: $(node_field "$srv" .reboot)" || fail "no kernel"
 
