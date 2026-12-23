@@ -44,6 +44,27 @@ upgrade only the nodes with something pending, one at a time, each only while th
 It isn't meant to be more than that: no fleets, no image-based systems, no Kubernetes upgrades. The table at the end
 says what to use for those.
 
+## Prerequisites
+
+What each use case needs that Groundskeeper doesn't include.
+
+**For any of them:**
+- **Nodes on apt or dnf:** Debian, Ubuntu, Raspberry Pi OS, or Fedora and its family. arm64 or amd64.
+- **The node's own cache refresh:** `apt-daily.timer` or `dnf-makecache.timer`, both on by default. The agent never
+  fetches, so without one its counts go stale; `cacheUpdatedAt` shows how stale.
+- **Room for a privileged-ish pod:** a hostPath of `/`, root, and `CAP_SYS_CHROOT`. Where Pod Security is enforced,
+  label its namespace `pod-security.kubernetes.io/enforce: privileged`.
+- **Kubernetes 1.32 or later** for `deploy/agent-own-node-policy.yaml` (the node name in a pod's token). The agent itself
+  runs on older versions.
+
+**For each:**
+
+| Use case | Also needs |
+|---|---|
+| 1. Pending in one place | `kubectl`. For the metrics, Prometheus: the Prometheus Operator for a PodMonitor, or a scrape config of your own. Grafana or similar for a panel. |
+| 2. Alerts on security updates | Prometheus's alert rules, Alertmanager, and somewhere it sends them (email, Slack, Pushover). |
+| 3. Reboots, and why | On Debian, something that flags reboots the packages don't. Debian's own `/run/reboot-required` comes only from a few packages, the kernel and dbus among them. A library update that leaves running services on its old code flags nothing, unless a tool such as `needrestart` writes a flag; pass that file with `--reboot-required-file`. On Fedora, the agent only compares kernels. |
+
 ## The agent, read-only
 
 One pod per node (`deploy/agent.yaml`) reports what the node has pending, from its package manager's cache, as a
