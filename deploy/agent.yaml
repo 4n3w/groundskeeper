@@ -1,0 +1,102 @@
+# The read-only agent: one pod per node, reporting what the node has pending as its NodeUpdateStatus and on :9741/metrics.
+# Apply the CRD first (deploy/crds/). Nothing here changes a node: the host's root is mounted read-only, the agent runs
+# the host's own apt-get -s or dnf -C (simulation and cache only), and its only capability is CAP_SYS_CHROOT.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: groundskeeper
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: groundskeeper-agent
+  namespace: groundskeeper
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: groundskeeper-agent
+rules:
+  # Its Node, for the owner reference that removes the NodeUpdateStatus with it.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+  # Each agent can write any node's NodeUpdateStatus: RBAC can't scope a ClusterRole to "your own node". A
+  # ValidatingAdmissionPolicy can (deploy/agent-own-node-policy.yaml).
+  - apiGroups: [groundskeeper.4n3w.github.io]
+    resources: [nodeupdatestatuses]
+    verbs: [get, create]
+  - apiGroups: [groundskeeper.4n3w.github.io]
+    resources: [nodeupdatestatuses/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: groundskeeper-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: groundskeeper-agent
+subjects:
+  - kind: ServiceAccount
+    name: groundskeeper-agent
+    namespace: groundskeeper
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: groundskeeper-agent
+  namespace: groundskeeper
+  labels: {app.kubernetes.io/name: groundskeeper, app.kubernetes.io/component: agent}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: groundskeeper, app.kubernetes.io/component: agent}
+  updateStrategy:
+    rollingUpdate: {maxUnavailable: 1}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: groundskeeper, app.kubernetes.io/component: agent}
+    spec:
+      serviceAccountName: groundskeeper-agent
+      # Every node, the control plane and tainted ones included.
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: agent
+          image: ghcr.io/4n3w/groundskeeper:dev # set a released tag, or a digest
+          args: [agent, --host-root=/host]
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          ports:
+            - {name: metrics, containerPort: 9741}
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+          securityContext:
+            runAsUser: 0 # to chroot, and to read the host's package databases as their owner
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [SYS_CHROOT]
+            seccompProfile: {type: RuntimeDefault}
+          # apt-get -s and dnf5 run in this container's memory, for a few seconds every interval. Measured (2026-12-23,
+          # test/rehearsal): apt needs 48-96 MiB, dnf5 96-192 MiB with Fedora's metadata; the agent idles at ~15 MiB.
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - name: host
+              mountPath: /host
+              readOnly: true
+              recursiveReadOnly: IfPossible # /run and other mounts under / read-only too, where the runtime can
+            # The one writable place in the host's root, and only in this container: apt writes a temporary file
+            # in /tmp to check its repositories' signatures. The host's own /tmp is untouched.
+            - name: tmp
+              mountPath: /host/tmp
+      volumes:
+        - name: host
+          hostPath: {path: /, type: Directory}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}

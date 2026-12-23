@@ -1,0 +1,65 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nodeupdatestatuses.groundskeeper.4n3w.github.io
+spec:
+  group: groundskeeper.4n3w.github.io
+  names:
+    kind: NodeUpdateStatus
+    listKind: NodeUpdateStatusList
+    plural: nodeupdatestatuses
+    singular: nodeupdatestatus
+    shortNames: [nus]
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Manager, type: string, jsonPath: .status.packageManager}
+        - {name: Pending, type: integer, jsonPath: .status.pending}
+        - {name: Security, type: integer, jsonPath: .status.securityPending}
+        - {name: Reboot, type: boolean, jsonPath: .status.rebootRequired}
+        - {name: Kernel, type: string, jsonPath: .status.kernel, priority: 1}
+        - {name: Checked, type: date, jsonPath: .status.checkedAt}
+        - {name: Error, type: string, jsonPath: .status.error, priority: 1}
+      schema:
+        openAPIV3Schema:
+          description: >-
+            What a node has pending: package updates, and whether it needs a reboot. Named after its Node, owned by it,
+            and written only by the Groundskeeper agent on that node.
+          type: object
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            status:
+              type: object
+              properties:
+                packageManager: {type: string, enum: [apt, dnf]}
+                checkedAt: {type: string, format: date-time}
+                cacheUpdatedAt:
+                  type: string
+                  format: date-time
+                  description: When the package manager last fetched its repositories' metadata. The agent reads that cache and never fetches.
+                pending: {type: integer, minimum: 0}
+                securityPending: {type: integer, minimum: 0}
+                packages:
+                  type: array
+                  items:
+                    type: object
+                    required: [name, to]
+                    properties:
+                      name: {type: string}
+                      arch: {type: string}
+                      from: {type: string, description: "The installed version; empty for a package that would be newly installed."}
+                      to: {type: string}
+                      origin: {type: string}
+                      security: {type: boolean}
+                rebootRequired: {type: boolean}
+                rebootReasons: {type: array, items: {type: string}}
+                bootID: {type: string}
+                kernel: {type: string}
+                error: {type: string, description: "Set when the last check failed; the rest is then from the check before."}
