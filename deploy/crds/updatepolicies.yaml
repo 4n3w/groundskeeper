@@ -1,0 +1,133 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: updatepolicies.groundskeeper.4n3w.github.io
+spec:
+  group: groundskeeper.4n3w.github.io
+  names:
+    kind: UpdatePolicy
+    listKind: UpdatePolicyList
+    plural: updatepolicies
+    singular: updatepolicy
+    shortNames: [upol]
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Days, type: string, jsonPath: .spec.window.days}
+        - {name: Start, type: string, jsonPath: .spec.window.start}
+        - {name: End, type: string, jsonPath: .spec.window.end}
+        - {name: Zone, type: string, jsonPath: .spec.window.timeZone}
+        - {name: Dry Run, type: boolean, jsonPath: .spec.dryRun}
+        - {name: Suspended, type: boolean, jsonPath: .spec.suspend}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          description: >-
+            Which nodes to update, in which window, in what order, and how carefully. Writing one is root on every node
+            it selects (its hooks run as root on the host): grant it to cluster administrators only.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              required: [window]
+              properties:
+                nodeSelector: &selector
+                  description: A label selector; empty means all nodes.
+                  type: object
+                  x-kubernetes-map-type: atomic
+                  properties:
+                    matchLabels: {type: object, additionalProperties: {type: string}}
+                    matchExpressions:
+                      type: array
+                      items:
+                        type: object
+                        required: [key, operator]
+                        properties:
+                          key: {type: string}
+                          operator: {type: string, enum: [In, NotIn, Exists, DoesNotExist]}
+                          values: {type: array, items: {type: string}}
+                window:
+                  description: When runs may start nodes. No new node starts at or after end; one under way finishes.
+                  type: object
+                  required: [start, end]
+                  properties:
+                    days:
+                      description: Days of the week (Mon, Tue, ...); empty means every day.
+                      type: array
+                      items: {type: string, pattern: '^[A-Za-z]{3,9}$'}
+                    start: {type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'HH:MM in timeZone'}
+                    end: {type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'HH:MM in timeZone, after start'}
+                    timeZone: {type: string, description: 'An IANA zone, such as Europe/Berlin; default UTC'}
+                order:
+                  description: >-
+                    Groups of nodes, run in this order, one node at a time throughout; each group's nodes by name. Empty
+                    means one group of all the selected nodes. A selected node in no group isn't updated.
+                  type: array
+                  items:
+                    type: object
+                    required: [selector]
+                    properties:
+                      name: {type: string}
+                      selector: *selector
+                gates:
+                  type: object
+                  properties:
+                    prometheus:
+                      type: object
+                      required: [url]
+                      properties:
+                        url: {type: string, description: 'Prometheus, or anything serving /api/v1/alerts'}
+                        ignoreAlerts: {type: array, items: {type: string}, description: 'Regular expressions on alertname, matched whole'}
+                        includePending: {type: boolean}
+                    http:
+                      type: array
+                      items:
+                        type: object
+                        required: [url]
+                        properties:
+                          name: {type: string}
+                          url: {type: string, description: 'Passes on a 2xx answer within 10 seconds'}
+                    settle: {type: string, description: 'How long the gates must pass after a node before the next starts (default 5m)'}
+                    maxWait: {type: string, description: "How long a node's gates may fail before the run stops (default 2h)"}
+                    maxStatusAge: {type: string, description: "How old a node's NodeUpdateStatus may be at its turn (default 30m)"}
+                kured:
+                  type: object
+                  properties:
+                    lock: {type: boolean, description: "Take kured's lock for each node; a dry run only checks it's free"}
+                    namespace: {type: string, description: 'Default kube-system'}
+                    name: {type: string, description: 'Default kured'}
+                packages:
+                  type: object
+                  properties:
+                    hold: {type: array, items: {type: string}, description: 'Packages never upgraded'}
+                reboot: {type: string, enum: [IfRequired, Always, Never], default: IfRequired}
+                drain:
+                  type: object
+                  properties:
+                    timeout: {type: string}
+                    deleteEmptyDirData: {type: boolean}
+                hooks:
+                  description: Commands run as root in the host's root, Before (after the gates, before the drain) or After (after the node is back).
+                  type: array
+                  items:
+                    type: object
+                    required: [name, when, command]
+                    properties:
+                      name: {type: string}
+                      when: {type: string, enum: [Before, After]}
+                      selector: *selector
+                      command: {type: array, minItems: 1, items: {type: string}}
+                      timeout: {type: string}
+                dryRun:
+                  description: >-
+                    Run everything but the hooks, cordon, drain, upgrade and reboot, and record what would have been done.
+                    Until real runs are built, only dry-run policies run.
+                  type: boolean
+                suspend: {type: boolean, description: 'No new runs; one under way stops before its next node'}

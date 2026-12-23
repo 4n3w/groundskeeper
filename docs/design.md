@@ -185,7 +185,7 @@ metadata:
 spec:
   policy: weekly
 status:
-  phase: Running                   # Pending | Running | Succeeded | Failed | NothingToDo
+  phase: Running                   # Running | Succeeded | Failed | Incomplete (the window closed) | NothingToDo
   nodes:
     - name: node-a
       phase: Done                  # Waiting | GateBefore | Hooks | Draining | Upgrading | Rebooting | Checking | GateAfter | Done | Failed
@@ -245,7 +245,17 @@ Kind and k3d clusters can't reboot a node, so:
 1. **The agent, read-only:** `NodeUpdateStatus` and metrics. Useful on its own: pending updates per node, in Prometheus.
    Built 2026-12-23 (README → The agent, read-only).
 2. **The controller, dry run:** windows, order, gates, kured's lock, an `UpdateRun` that does everything but drain,
-   upgrade and reboot.
+   upgrade and reboot. Built 2026-12-23 (README → The controller, dry run). Decided on the way:
+   - **A dry run checks kured's lock but doesn't take it,** so a rehearsal never holds up kured. Its RBAC has no
+     write on Nodes, Pods or DaemonSets, so it can't change anything whatever the policy says.
+   - **One run at a time across all policies,** so two policies never work on nodes at once.
+   - **A node with no status, or a failed check, is in the plan,** and its turn waits for a good status: a broken agent
+     stops the run rather than leaving the node out unnoticed.
+   - **A closed window stops new nodes, and nodes still at their first gates:** nothing has been done to them. The
+     run ends `Incomplete`.
+   - **The drain preview** is `kubectl drain --ignore-daemonsets`'s choice of pods, with what would hold it up: a
+     PodDisruptionBudget allowing no disruption now, a pod with no controller, emptyDir data unless allowed. The
+     controller is on that list for its own node, so real runs must survive draining it (milestone 3).
 3. **Real runs, worker nodes, apt.**
 4. **Hooks and control-plane nodes**, with the etcd check.
 5. **dnf.**
@@ -253,8 +263,9 @@ Kind and k3d clusters can't reboot a node, so:
 
 ## Open questions
 
-- **Language:** Go with controller-runtime is the norm for controllers and keeps the image small. Its webhook support
-  stays off.
+- ~~**Language**~~ Go, settled: client-go without controller-runtime. The controller is one loop every 30 seconds
+  around a pure function (`Advance`: the run, the policy and what it observed in; the run moved on out), so every
+  path through a run is a unit test, and the rest is a few reads and one status write.
 - ~~**The agent's update check**~~ Settled in milestone 1: it reads the cache every 15 minutes and never fetches; the
   node's own timers refresh the cache. Before a run, the controller may ask for a fresh fetch.
 - **Pending updates only from the agent, or also from node-exporter's existing `apt_package_pending_info`?** The agent

@@ -18,3 +18,6 @@ jobs:
       # The agent against a Debian and a Fedora root with updates pending, read-only, as the DaemonSet runs it.
       - name: rehearsal
         run: test/rehearsal/run.sh
+      # The controller's dry run on a throwaway two-node k3s (in Docker), with a stand-in Prometheus and kured.
+      - name: controller rehearsal
+        run: test/rehearsal/controller.sh

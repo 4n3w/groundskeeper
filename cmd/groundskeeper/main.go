@@ -1,9 +1,14 @@
-// Command groundskeeper: unattended OS updates for small Kubernetes clusters. So far only its agent, read-only:
+// Command groundskeeper: unattended OS updates for small Kubernetes clusters. Two parts in one binary:
 //
 //	groundskeeper agent [flags]
 //
 // checks what the node has pending and reports it as the node's NodeUpdateStatus and on /metrics. With --once
 // --print it checks once and prints the status as JSON, without Kubernetes: handy on a node, or to test.
+//
+//	groundskeeper controller [flags]
+//
+// runs the UpdatePolicies: opens their windows and takes the nodes through each run behind the gates. So far only
+// dry runs, which change nothing on the nodes.
 package main
 
 import (
@@ -41,15 +46,23 @@ func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "agent" {
-		if len(os.Args) >= 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
-			fmt.Println(version)
-			return
-		}
-		fmt.Fprintln(os.Stderr, "usage: groundskeeper agent [flags] (groundskeeper agent -h for them)")
+	cmd := ""
+	if len(os.Args) >= 2 {
+		cmd = os.Args[1]
+	}
+	var err error
+	switch cmd {
+	case "agent":
+		err = runAgent(os.Args[2:])
+	case "controller":
+		err = runController(os.Args[2:])
+	case "version", "--version":
+		fmt.Println(version)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: groundskeeper agent|controller [flags] (-h after either for its flags)")
 		os.Exit(2)
 	}
-	if err := runAgent(os.Args[2:]); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "groundskeeper:", err)
 		os.Exit(1)
 	}

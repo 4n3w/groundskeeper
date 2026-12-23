@@ -1,0 +1,44 @@
+# A dry run every Tuesday from 10:30 to 16:00: the workers first, then the control plane, behind Prometheus's alerts,
+# with kured's lock. `kubectl get updateruns` shows each week's run; `kubectl get updaterun <name> -o yaml` what it
+# would have done on each node.
+apiVersion: groundskeeper.4n3w.github.io/v1alpha1
+kind: UpdatePolicy
+metadata:
+  name: weekly
+spec:
+  dryRun: true
+  window:
+    days: [Tue]
+    start: "10:30"
+    end: "16:00"
+    timeZone: Europe/Berlin
+  order:
+    - name: workers
+      selector:
+        matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}]
+    - name: control-plane
+      selector:
+        matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]
+  gates:
+    prometheus:
+      url: http://prometheus-operated.monitoring:9090
+      ignoreAlerts: ["Watchdog", "InfoInhibitor"]
+      includePending: true
+    settle: 5m
+    maxWait: 2h
+  kured:
+    lock: true
+    namespace: kube-system
+    name: kured
+  packages:
+    hold: []
+  reboot: IfRequired
+  drain:
+    timeout: 15m
+    deleteEmptyDirData: true
+  hooks:
+    - name: etcd-snapshot
+      when: Before
+      selector:
+        matchExpressions: [{key: node-role.kubernetes.io/control-plane, operator: Exists}]
+      command: [k3s, etcd-snapshot, save, --name, pre-os-update]

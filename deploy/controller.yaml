@@ -1,0 +1,127 @@
+# The controller, for dry runs: one replica, reading the cluster and writing only UpdateRuns, Events and its Lease.
+# Its RBAC can't cordon, evict or take kured's lock, so a dry run can't touch a node whatever its policy says. Apply
+# the CRDs first (deploy/crds/), and the agent (deploy/agent.yaml) for the NodeUpdateStatuses it reads.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: groundskeeper
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: groundskeeper-controller
+  namespace: groundskeeper
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: groundskeeper-controller
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods] # the drain preview: what's on the node
+    verbs: [list]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [daemonsets] # kured's lock, read only; rename here if your kured DaemonSet isn't "kured"
+    resourceNames: [kured]
+    verbs: [get]
+  - apiGroups: [groundskeeper.4n3w.github.io]
+    resources: [nodeupdatestatuses, updatepolicies]
+    verbs: [get, list]
+  - apiGroups: [groundskeeper.4n3w.github.io]
+    resources: [updateruns]
+    verbs: [get, list, create, update]
+  - apiGroups: [groundskeeper.4n3w.github.io]
+    resources: [updateruns/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: groundskeeper-controller
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: groundskeeper-controller}
+subjects:
+  - {kind: ServiceAccount, name: groundskeeper-controller, namespace: groundskeeper}
+---
+# Events about cluster-scoped objects go in "default", where `kubectl describe updaterun` finds them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: groundskeeper-controller-events
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: groundskeeper-controller-events
+  namespace: default
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: groundskeeper-controller-events}
+subjects:
+  - {kind: ServiceAccount, name: groundskeeper-controller, namespace: groundskeeper}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: groundskeeper-controller-lease
+  namespace: groundskeeper
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: groundskeeper-controller-lease
+  namespace: groundskeeper
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: groundskeeper-controller-lease}
+subjects:
+  - {kind: ServiceAccount, name: groundskeeper-controller, namespace: groundskeeper}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: groundskeeper-controller
+  namespace: groundskeeper
+  labels: {app.kubernetes.io/name: groundskeeper, app.kubernetes.io/component: controller}
+spec:
+  replicas: 1
+  strategy: {type: Recreate} # one at a time; the Lease covers the rest
+  selector:
+    matchLabels: {app.kubernetes.io/name: groundskeeper, app.kubernetes.io/component: controller}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: groundskeeper, app.kubernetes.io/component: controller}
+    spec:
+      serviceAccountName: groundskeeper-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: controller
+          image: ghcr.io/4n3w/groundskeeper:dev # set a released tag, or a digest
+          args: [controller]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          ports:
+            - {name: metrics, containerPort: 9742}
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
